@@ -17,6 +17,23 @@ It enables cricket fans to experience a continuously simulated T20 match, partic
 
 ---
 
+## Reviewer access
+
+[Architecture diagram, data model and trade-offs](ARCHITECTURE.md) · [Environment template](.env.example)
+
+| Role | How to test |
+| --- | --- |
+| Visitor | Open the live demo without signing in. Watch a delivery and ask “What is the score?” |
+| Fan | Open Sign In, choose registration and create a disposable fan account with a unique email and password. Sign in with those details to predict an over or use chat. |
+| Admin | For local testing, copy `.env.example` to `.env`, set `DB_PATH=./data/reviewer.db`, choose a fresh `JWT_SECRET` and set `ADMIN_EMAIL` and `ADMIN_PASSWORD` before startup. Sign in with those values. Live admin credentials are private. |
+
+## AI usage log
+
+| Tool | Use | Verification or limitation |
+| --- | --- | --- |
+| ChatGPT / Codex | Assisted with project planning, code examples, debugging, documentation, deployment guidance and testing. | Scoring assertions and a production build passed during review. A live reconnect recovered deliveries 222–224 after 221. |
+| Google Gemini API | Optional runtime support for commentary, question classification, moderation, summaries and coaching. | Template commentary and rule-based answers can work without a successful model call. The live test found that “How many wickets have fallen?” was refused. |
+
 ## 📑 Table of Contents
 
 - [Problem Statement](#-problem-statement)
