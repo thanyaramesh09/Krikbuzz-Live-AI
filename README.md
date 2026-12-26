@@ -17,20 +17,6 @@ It enables cricket fans to experience a continuously simulated T20 match, partic
 
 ---
 
-## 🌐 Live Demo
-
-| Resource | Link |
-|---|---|
-| 🚀 Live Application | [Launch Krikbuzz Live AI](https://krikbuzz-live-ai-k3p4.onrender.com/) |
-| 💻 GitHub Repository | [View Source Code](https://github.com/thanyaramesh09/Krikbuzz-Live-AI) |
-| 📡 Backend Health | [Check Server Status](https://krikbuzz-live-ai-k3p4.onrender.com/api/health) |
-| 📖 Technical Documentation | [Engineering Walkthrough](PROJECT_WALKTHROUGH.md) |
-| 📊 Live Match API | [View Match Data](https://krikbuzz-live-ai-k3p4.onrender.com/api/matches/demo) |
-
-> **Note:** The application is hosted on Render. If the server is inactive, the first request may take some time to respond.
-
----
-
 ## 📑 Table of Contents
 
 - [Problem Statement](#-problem-statement)
