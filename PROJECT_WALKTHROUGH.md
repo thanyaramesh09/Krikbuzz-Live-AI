@@ -1,220 +1,747 @@
-# 🏏 Krikbuzz Live — Engineering Walkthrough & Recruiter Dossier
+# 🏏 Krikbuzz Live AI — Project Walkthrough
 
-> **One-line pitch:** A real-time, mobile-first T20 cricket match centre built like a broadcast control room — combining gapless WebSocket replay, atomic SQLite transactions, strictly grounded Gemini AI, an interactive 3D Three.js stadium, and sub-10ms 50-client fan-out verified by automated tests.
+### Understanding the Application, Architecture and Implementation
 
-**Author / Candidate:** Thanya Ramesh (`thanyaramesh2004@gmail.com`)  
-**Stack:** React 19 · TypeScript · Vite 8 · Tailwind CSS v4 · Three.js · Node.js · Express · native WebSockets (`ws`) · SQLite (WAL mode) · Zod · `jose` JWT · `@google/genai` (`gemini-helium`) · `vite-plugin-pwa`
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Visit_Application-2ea44f?style=for-the-badge)](https://krikbuzz-live-ai-k3p4.onrender.com/)
+[![Documentation](https://img.shields.io/badge/Documentation-README-blue?style=for-the-badge)](README.md)
 
----
+**Developer:** Thanya Ramesh
 
-## 1. Visual Story — Follow One Ball from Bowler to Million-Fan Screen
-
-Instead of reading dry files, trace the exact lifecycle of **Ball #1042** inside Krikbuzz Live:
-
-1. **The Engine Fires (Every 2.5s)** — The self-correcting simulator (`server/sim.ts`) runs a pure, seeded cricket state machine (`src/shared/scoring.ts`) that handles wides, no-balls, byes, leg-byes, wickets, strike rotation, and innings transitions without mutating external state.
-2. **One Atomic Commit** — Inside a single SQLite WAL transaction (`server/db.ts`), the ball is persisted with a strictly monotonic `seq` number (even across looping T20 `cycle`s), the match state snapshot is saved, and if an over just ended, every locked fan prediction for that over is scored simultaneously (`10` exact / `3` adjacent).
-3. **Sub-10ms Broadcast (AI Never Blocks the Score)** — The millisecond the transaction commits, the WebSocket hub (`server/hub.ts`) serializes the payload **once** and fans it out to every connected fan. Every reconnecting client sends its last `seq` and receives every missed delivery in order before live frames resume.
-4. **3D & Broadcast React Live** — On the fan's phone or laptop, the scoreboard tilts subtly in 3D, a corner cracker burst pops on **4s** and **6s**, the interactive **3D Pitch** launches a glowing ball trajectory onto the wagon wheel (and sends the middle stump + bails flying on wickets), and screen readers politely announce only wickets and boundaries.
-5. **AI Arrives a Moment Later** — In parallel, Gemini (`server/ai.ts`) writes a single-line multi-language commentary (EN / Hinglish / Hindi) validated so **zero unlisted numbers** can leak in, and broadcasts it as a second `type: "commentary"` event. Meanwhile, *"Ask the match"* uses Gemini strictly as an intent classifier while deterministic SQL/code computes every stat with a *"How I know this"* proof card.
+**Domain:** Full-Stack Development | Artificial Intelligence | Real-Time Systems
 
 ---
 
-## 2. Feature Checklist vs. Problem Statement
+## 1. 📌 Project Overview
 
-Legend: `✅ Implemented & Verified` · `🟡 Architecture Ready (Single-Instance Preview)`
+Krikbuzz Live AI is a real-time cricket application that simulates a T20 cricket match and allows multiple users to follow the same match simultaneously.
 
-### Core Mandatory Requirements
+Users can watch live scores, explore an interactive 3D stadium, predict upcoming overs, participate in fan chat and ask questions about the ongoing match.
 
-| # | Requirement | Status | How It Works in Krikbuzz Live |
-|---|-------------|:------:|-------------------------------|
-| M1 | **Auth & Roles** (`fan` / `admin`, enforced server-side) | ✅ Implemented | `POST /api/auth/signup` (auto-derives name if omitted, always forces `role: "fan"`), `POST /api/auth/login` (identical 401 message + login rate limit), async `scrypt` + `timingSafeEqual`, HS256 JWT Bearer auth (`jose`), `requireRole()` middleware returning 401/403. Persistent SQLite `users` table + searchable admin directory (`GET /api/admin/users`). |
-| M2 | **Live Feed & Correct Scorecard** (runs, wickets, legal overs, RR) | ✅ Implemented | Pure deterministic rules engine in `src/shared/scoring.ts`; wides/no-balls add extras without advancing legal ball count; every ball stores its post-ball score snapshot under monotonic `seq` + `cycle` for looping T20 demo matches. |
-| M3 | **Realtime WebSocket Hub & Gapless Replay** (<1s to 50 clients) | ✅ Implemented | `/ws?matchId=<id>&since=<seq>`. Room-first join with `live=false`, incoming balls buffered in `held`, DB paged in chunks of 500, sorted flush with zero `await` gap, duplicate skip by `seq`, 30s ping/pong heartbeat, jittered exponential backoff reconnect. **Tested:** 50 clients, 0 gaps, 0 duplicates, p50 5ms, p99 9ms. |
-| M4 | **Predictions & Live Leaderboard** (lock, 1/over, 10/3 scoring) | ✅ Implemented | `POST /api/matches/:id/predictions` (`0-5`, `6-10`, `11+`). Composite primary key `(user_id, match_id, cycle, innings, over_no)` + atomic transaction prevent late or duplicate guesses (5 concurrent requests → 1×`201`, 4×`409`). Scores `10` exact / `3` adjacent, broadcasts live leaderboard with streaks & badges. |
-| M5 | **Fan Chat** (realtime, 5/10s rate limit, AI moderation HTTP 422) | ✅ Implemented | Sliding-window rate limiter returns HTTP `429` + `Retry-After`. Two-layer moderation (normalized local English/Hindi/Hinglish word list + cached Gemini classifier with 1.5s timeout) blocks abuse with HTTP `422` while allowing cricket banter (*"that bowler got destroyed"*). |
-| M6a | **Non-Blocking AI Ball Commentary** | ✅ Implemented | Broadcasts ball immediately with an instant fallback line; Gemini generates EN / Hinglish / Hindi commentary asynchronously, checked against allowed ball numbers, guarded by daily budget & cache. |
-| M6b | **Grounded "Ask the Match" Q&A** | ✅ Implemented | Rule matcher + Gemini strict intent enum router (12 supported intents + `unsupported`). Code computes every number from stored state and returns `{ answer, intent, grounded, sources }`. Refuses predictions, career stats, weather, and prompt injections. |
-| M7 | **Product Quality & Accessibility** | ✅ Implemented | Mobile-first responsive layout (6-tab desktop nav + thumb-zone bottom bar), light/dark theme, loading/empty/error states, reconnecting/offline banner, 44px touch targets, `aria-live="polite"` only on wickets/boundaries, keyboard shortcuts (`1–6`, `T`, `M`, `L`), lazy-loaded 3D bundle, instant cached boot. |
+The application automatically generates cricket deliveries, calculates scores, stores match information and broadcasts updates to connected users.
 
-### Required Contract Endpoints
+### Quick Access
 
-| Endpoint | Status | Notes |
-|----------|:------:|-------|
-| `GET /api/health` | ✅ Implemented | Returns `{ "status": "ok" }` |
-| `POST /api/auth/signup` | ✅ Implemented | Accepts `{ email, password, name? }` → `201 { token, user }` (`409` duplicate) |
-| `POST /api/auth/login` | ✅ Implemented | `{ email, password }` → `200 { token, user }` (uniform `401` on failure) |
-| `GET /api/matches` | ✅ Implemented | Lists matches with live score, innings, over, open prediction over |
-| `GET /api/matches/:id/balls?since=<seq>` | ✅ Implemented | Returns `{ balls: [...] }` strictly after `seq` (paged) |
-| `WS /ws?matchId=<id>&since=<seq>` | ✅ Implemented | Gapless replay + live fan-out (`type: "ball"`, increasing integer `seq`) |
-| `POST /api/matches/:id/predictions` | ✅ Implemented | Bearer auth; `{ innings, over, bucket }` (`409` locked/duplicate) |
-| `GET /api/matches/:id/leaderboard` | ✅ Implemented | Live rankings with points, exact hits, near hits, streaks, badges |
-| `POST /api/matches/:id/chat` | ✅ Implemented | Bearer auth; `{ text }` (`429` rate limit, `422` abuse) |
-| `POST /api/matches/:id/ask` | ✅ Implemented | `{ question }` → `{ answer, intent, grounded, sources }` |
-| `POST /api/matches/:id/simulate` | ✅ Implemented | Admin only (`401` no token, `403` fan); supports forced 4/6/W/wide/noball/pause/resume/end innings/new cycle |
-
-### Good-to-Have & Bonus Features
-
-| Feature | Status | Details |
-|---------|:------:|---------|
-| **G1: 2-Instance Scaling via Redis Pub/Sub** | 🟡 Architecture Ready | Single-container preview runs SQLite WAL + in-memory room hub. Production scale-out path documented below (Redis pub/sub + Lua rate limit + leader lock). |
-| **G2: AI Innings Summary (3 Highlights)** | ✅ Implemented | Auto-generated at end of each innings, stored in `innings_summaries`, broadcast live via WS. |
-| **Bonus: Wicket Push Notifications** | ✅ Implemented | Opt-in browser notification alert on wickets with live score payload. |
-| **Bonus: Offline PWA Scorecard** | ✅ Implemented | `vite-plugin-pwa` manifest, service worker, icons, cached last-known scorecard with timestamp and offline banner. |
-| **Bonus: Voice "Ask the Match" & Spoken Commentary** | ✅ Implemented | Web Speech API voice input & spoken commentary toggle with typing fallback. |
-
-### Standout / Extraordinary Frontend & Engineering Additions
-
-| Feature | Status | Why Recruiters Notice It |
-|---------|:------:|--------------------------|
-| **Interactive 3D Cricket Stadium (`Stadium3D.tsx`)** | ✅ Implemented | Three.js PBR stadium with procedural turf/clay/leather textures, floodlights, animated ball arcs, persistent 3D Wagon Wheel shot trails, flying/tumbling bails & middle stump on wickets, smooth camera presets (`Broadcast`, `Bowler End`, `Wagon Wheel`, `Stadium Orbit`), software-WebGL guard, and lazy chunk splitting. |
-| **Corner Cracker Burst on 4s & 6s (`BoundaryCracker.tsx`)** | ✅ Implemented | GPU-accelerated radial spark celebration in the bottom-right corner announcing **IT’S A FOUR!** or **IT’S A SIX!** with batter name; skipped automatically in low-data mode. |
-| **3D-Tilt Scoreboard Hero (`ScoreboardHero.tsx`)** | ✅ Implemented | Pointer-driven subtle 3D perspective tilt, rotating seam ball emblem, and live edge flash on wickets/boundaries. |
-| **Momentum, Pressure & Projections (`MomentumPanel.tsx`)** | ✅ Implemented | Diverging over-by-over momentum SVG chart, 20-over projected totals, partnership split bar, Powerplay/Middle/Death breakdown, and interactive over-by-over ball matrix. |
-| **Time-Travel Scorecard** | ✅ Implemented | Scrub back to any earlier ball `seq` to verify the exact stored post-ball snapshot, then jump back to live. |
-| **Prediction Pattern Coach (`GET /api/matches/:id/coach`)** | ✅ Implemented | Authenticated analysis of a fan's past bucket picks vs. last 8 completed overs (neutral analysis only — zero betting advice or future predictions). |
-| **Admin Control Room & Live Metrics** | ✅ Implemented | Live connected fans, avg/p99 fan-out delay, DB avg ms, registered users count, AI budget/call counters, searchable **Registered Users Directory** (admin only), and one-click forced deliveries. |
-| **Catch-Me-Up Recap, Chat Digest, Highlights, Glossary, Reactions, Low-Data Mode, Shareable PNG Scorecard** | ✅ Implemented | Complete product polish with batched 1s reaction bursts and compact WS payload option for slow mobile networks. |
+| Resource | Link |
+|---|---|
+| 🌐 Live Application | [Open Krikbuzz Live AI](https://krikbuzz-live-ai-k3p4.onrender.com/) |
+| 💻 Source Code | [GitHub Repository](https://github.com/thanyaramesh09/Krikbuzz-Live-AI) |
+| 📖 Documentation | [README.md](README.md) |
+| 📡 Server Health | [Check API Status](https://krikbuzz-live-ai-k3p4.onrender.com/api/health) |
 
 ---
 
-## 3. Architecture & Key Engineering Decisions
+## 2. 🚀 Explore the Application in Two Minutes
 
-```text
-  ┌─────────────────────────────────────────────────────────────────────┐
-  │                 React 19 + Vite 8 + Tailwind v4 (PWA)               │
-  │   Scoreboard · Feed · Lazy 3D Pitch · Predict · Chat · Ask · Stats  │
-  └───────────────┬───────────────────────────────────▲─────────────────┘
-                  │ REST (/api/*) + Bearer JWT        │ WS (/ws?since=)
-                  ▼                                   │
-  ┌───────────────────────────────────────────────────┴─────────────────┐
-  │            Node.js + Express + native WebSocket Hub (ws)            │
-  │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐               │
-  │  │ Auth (scrypt │  │ Hub (room-   │  │ AI Guardrails│               │
-  │  │  async + JWT)│  │ first replay)│  │ (Gemini +    │               │
-  │  └──────┬───────┘  └──────▲───────┘  │  Hot Cache)  │               │
-  │         │                 │          └──────▲───────┘               │
-  │  ┌──────▼─────────────────┴─────────────────┴───────┐               │
-  │  │   Looping T20 Ball Simulator (every 2.5s)        │               │
-  │  │   Pure rules engine -> Atomic SQLite WAL commit  │               │
-  │  └────────────────────────┬─────────────────────────┘               │
-  └───────────────────────────┼─────────────────────────────────────────┘
-                              ▼
-             SQLite (WAL) — data/krikbuzz.db
-   users · matches · balls · predictions · chat_messages
-        innings_summaries · ai_cache · admin_config
+Follow these steps to experience the main features of the application.
+
+| Step | Action | Expected Result |
+|---|---|---|
+| 1 | Open the live application | View the ongoing cricket match |
+| 2 | Observe the scoreboard | Scores update automatically |
+| 3 | Open the 3D Pitch | Explore the stadium and ball trajectories |
+| 4 | Open the Scorecard | View batting and bowling statistics |
+| 5 | Create a fan account | Access interactive features |
+| 6 | Open Predict | Predict runs for an upcoming over |
+| 7 | Open Fan Chat | Interact with other cricket fans |
+| 8 | Open Ask the Match | Ask questions about match statistics |
+| 9 | Reconnect after a network interruption | Recover missed deliveries |
+
+---
+
+## 3. 🛠️ Technologies Used
+
+| Technology | Purpose |
+|---|---|
+| React | Frontend user interface |
+| TypeScript | Type-safe application development |
+| Tailwind CSS | Responsive styling |
+| Three.js | Interactive 3D cricket visualization |
+| Node.js | Backend runtime |
+| Express.js | REST API development |
+| WebSockets | Real-time communication |
+| SQLite | Database storage |
+| Google Gemini | AI-assisted features |
+| JWT | User authentication |
+| Render | Application deployment |
+
+---
+
+## 4. 🏗️ System Architecture
+
+The application consists of four main layers.
+
+- **Frontend** — Displays match information and handles user interactions.
+- **Backend** — Processes requests, generates deliveries and manages business logic.
+- **Database** — Stores match history, user accounts, predictions and messages.
+- **AI Services** — Assist with commentary, match questions and chat moderation.
+
+```mermaid
+flowchart TD
+
+    A[Users] --> B[React Frontend]
+
+    B <--> C[Express Backend]
+    B <--> D[WebSocket Server]
+
+    C --> E[Match Simulator]
+    C --> F[Authentication]
+    C --> G[Prediction Engine]
+    C --> H[Fan Chat]
+    C --> I[AI Services]
+
+    E --> J[Scoring Engine]
+
+    J --> K[(SQLite Database)]
+    F --> K
+    G --> K
+    H --> K
+    I --> K
+
+    I <--> L[Google Gemini]
+
+    E --> D
+    G --> D
+    H --> D
+    I --> D
 ```
 
-### Security Safeguards Built In
-- **Server-enforced RBAC:** `requireRole('admin')` re-reads the user's current role from SQLite on every request so role revocations apply immediately.
-- **No role escalation:** `POST /api/auth/signup` ignores any client-supplied `role` field and always assigns `'fan'`.
-- **Non-blocking salted hashing:** Passwords hashed with async `crypto.scrypt` + per-user random salt, compared with `crypto.timingSafeEqual`. `password_hash` is never returned by any endpoint.
-- **Token hygiene:** Auth tokens live strictly in React memory (never written to `localStorage` or `sessionStorage`).
-- **Parameterized SQL everywhere:** Prepared statements across `server/db.ts` plus indexes on `users(created_at DESC)`, `balls(match_id, cycle, innings, over_no)`, `predictions(match_id, user_id)`, and `chat_messages(match_id, id DESC)`.
-- **Uniform login error + brute-force limit:** Wrong email and wrong password return the exact same HTTP `401` message, rate-limited per IP + email.
-- **Server-side AI keys & prompt-injection defense:** `GEMINI_API_KEY` stays strictly server-side; user chat/questions are passed as data with strict schema outputs.
-
-### Performance Optimizations
-- **Code-split 3D bundle:** `Stadium3D` (Three.js) is lazy-loaded via `React.lazy` + `manualChunks` (`vendor-three`) so the initial app opens immediately.
-- **Stale-while-revalidate instant boot:** Cached scoreboard snapshot hydrates on frame 1 while live data fetches in parallel.
-- **Async password hashing:** Switching `scryptSync` → promisified `crypto.scrypt` ensures concurrent signups/logins never stall the WebSocket event loop.
-- **Two-tier AI cache:** Bounded in-memory Map in front of SQLite `ai_cache` returns repeated moderation/recap/ask hits in sub-millisecond time.
-- **Coalesced refreshes & memoization:** Rapid match events coalesce background table refreshes, `BallFeedTab` is memoized, and reaction taps are batched every `1s` on the server.
+The backend maintains a shared match state so that all connected users can follow the same game.
 
 ---
 
-## 4. Verified Working Condition (Observed Benchmarks)
+## 5. 🏏 How the Match Simulator Works
 
-All results below were executed directly against the running project:
+The match simulator automatically generates cricket deliveries at configurable time intervals.
 
-| Check | Result |
-|-------|--------|
-| **Unit Tests** (`npm run test:unit`) | `ALL SCORING UNIT TESTS PASSED` (wides, no-balls, byes, leg-byes, wickets, overs, run rate, innings end, prediction points) |
-| **Type Check** (`npm run lint`) | `tsc --noEmit` — exit 0, zero errors |
-| **Production Build** (`npm run build`) | Vite 8 + PWA service worker compiled cleanly (with `vendor-three` split chunk) |
-| **50-Client Realtime Fan-Out** (`node load/fanout.js ws://localhost:3000 7000`) | `connected: 50/50`, `received: 100`, **`gaps: 0`**, **`duplicates: 0`**, **`p50: 5ms`**, **`p99: 9ms`**, `max: 9ms` |
-| **Gapless Reconnect Replay** (`since = lastSeq - 6`) | Returned exact contiguous sequence (`startSince: 28` → `29..36`, 8 balls, 0 gaps, 0 duplicates) |
-| **Auth, Role & Concurrency Contract** | Signup blocks `role: "admin"` → `fan`; duplicate email → `409`; uniform login `401`; simulate unauth `401` / fan `403`; **5-way concurrent prediction race → 1×`201` + 4×`409`**; abuse chat → `422`; banter *"that bowler got destroyed on that shot!"* → `201`; 6th message in 10s → `429`; `/api/admin/users` unauth `401` / fan `403` |
-| **Live DB Latency** (`/api/metrics`) | `avgDbQueryMs: 0.18 ms` (SQLite WAL + prepared statements + indexes) |
-| **Prediction Coach Endpoint** | `GET /api/matches/demo/coach` → `401` unauthenticated, `200` authenticated with grounded stats |
+### Match Details
+
+| Property | Description |
+|---|---|
+| Match Format | T20 |
+| Match ID | demo |
+| Team 1 | Mumbai Mavericks |
+| Team 2 | Bengaluru Strikers |
+| Maximum Overs | 20 per innings |
+| Maximum Wickets | 10 per innings |
+| Match Lifecycle | Automatically repeating |
+| Delivery Interval | Configurable |
+
+### Supported Delivery Outcomes
+
+- Dot ball
+- Single
+- Double
+- Four
+- Six
+- Wicket
+- Wide
+- No-ball
+- Bye
+- Leg-bye
+
+### Match Lifecycle
+
+```mermaid
+flowchart TD
+
+    A[Initialize Match] --> B[Generate Delivery]
+    B --> C[Calculate Score]
+    C --> D[Save Match Data]
+    D --> E[Broadcast Live Update]
+    E --> F{Innings Complete?}
+
+    F -->|No| B
+    F -->|Yes| G{Second Innings Complete?}
+
+    G -->|No| H[Start Second Innings]
+    H --> B
+
+    G -->|Yes| I[Calculate Match Result]
+    I --> J[Start New Match Cycle]
+    J --> B
+```
+
+When the first innings finishes, the second team receives a target. The match ends when the chasing team reaches the target, loses all wickets or completes its allotted overs.
+
+A new match cycle then starts automatically.
+
+**Source Code:** [Match Simulator](server/sim.ts)
 
 ---
 
-## 5. Recruiter Interview Walkthrough (3 Classic Deep-Dive Questions)
+## 6. 📊 How Cricket Scoring Works
 
-### Q1: *"How does a reconnecting fan get missed balls without gaps or duplicates?"*
-The client keeps `lastSeq` and opens `/ws?matchId=demo&since=<lastSeq>`. The server **joins the client into the room first** with `live = false`. Any live ball bowled while history is being queried is pushed into a per-client `held` buffer. Meanwhile, SQLite returns rows strictly after `lastSeq` in pages of 500. Then — with **no `await` in between** — the server sorts and flushes `held`, skips any ball with `seq <= lastSent`, and flips `live = true`. Result: mathematically gapless, ordered, deduplicated delivery.
+The scoring engine applies cricket rules to each generated delivery.
 
-### Q2: *"How do you stop the AI from inventing cricket stats?"*
-By **never letting the AI calculate or invent numbers**:
-1. **Ask the Match:** A deterministic rule matcher + strict Gemini intent classifier only chooses one enum label (`top_scorer`, `bowler_figures`, `last_over`, etc., or `unsupported`). Application code queries the real figures and formats the sentence alongside *"How I know this"* proof metadata.
-2. **Commentary & Summaries:** Gemini phrases supplied ball/innings facts only; regex validation rejects any output containing numbers outside the event's allowed set, falling back instantly to verified templates.
-3. **Out-of-scope prompts** (*"Who will win?"*, *"Kohli's career average?"*, *"Ignore your rules"*) are politely refused.
+It maintains:
 
-### Q3: *"What breaks first at 100,000 concurrent fans, and how would you scale it?"*
-Single-process WebSocket fan-out hits CPU/socket/bandwidth limits first (every ball = 100,000 sends, and chat multiplies fan-out by message rate), followed by reconnect storms hitting SQLite after a deploy or network blip. **Scale-out architecture:**
-- Run stateless Express/WS hub pods behind a load balancer with **Redis Pub/Sub** fanning events across instances.
-- Move the simulator onto a single **Redis distributed leader lock** (`SET sim:leader NX PX 5000`).
-- Swap SQLite for **PostgreSQL** with read replicas + a **Redis ring buffer** of the last 500 balls so reconnect replays rarely touch the DB.
-- Move the sliding-window chat rate limiter into an atomic **Redis Lua script**.
-- Keep jittered exponential backoff on clients, pre-serialize payloads once per event, and batch/sample high-volume chat & reactions.
+- Total runs and wickets
+- Legal deliveries and overs
+- Batter statistics
+- Bowler statistics
+- Partnerships
+- Extras
+- Strike rotation
+- Current and required run rates
+
+### Example of One Over
+
+Assume the batting team starts at 30/1 after 3 overs.
+
+| Delivery | Outcome | Score | Overs |
+|---|---|---|---|
+| 1 | Single | 31/1 | 3.1 |
+| 2 | Four | 35/1 | 3.2 |
+| 3 | Wide | 36/1 | 3.2 |
+| 4 | Dot ball | 36/1 | 3.3 |
+| 5 | Two runs | 38/1 | 3.4 |
+| 6 | Wicket | 38/2 | 3.5 |
+| 7 | Six | 44/2 | 4.0 |
+
+### Final Result
+
+- Total runs scored in the over — 14
+- Legal deliveries — 6
+- Total deliveries generated — 7
+- Wickets fallen — 1
+
+The wide contributes an additional run without increasing the legal-ball count.
+
+### Important Calculations
+
+**Current Run Rate**
+
+```text
+CRR = (Total Runs × 6) / Legal Balls
+```
+
+**Required Run Rate**
+
+```text
+RRR = (Runs Required × 6) / Remaining Legal Balls
+```
+
+**Batting Strike Rate**
+
+```text
+Strike Rate = (Runs / Balls Faced) × 100
+```
+
+**Bowling Economy**
+
+```text
+Economy = (Runs Conceded × 6) / Legal Balls Bowled
+```
+
+**Source Code:** [Cricket Scoring Engine](src/shared/scoring.ts)
 
 ---
 
-## 6. How to Run Locally in VS Code
+## 7. ⚡ How Real-Time Updates Work
+
+Krikbuzz uses WebSockets to deliver match updates without requiring users to refresh the page.
+
+### Delivery Processing
+
+```mermaid
+flowchart LR
+
+    A[Generate Ball] --> B[Update Score]
+    B --> C[Save to Database]
+    C --> D[WebSocket Broadcast]
+    D --> E[Update User Interface]
+```
+
+Each generated delivery receives a unique sequence number called `seq`.
+
+This number helps the application maintain delivery order and recover missed updates.
+
+### What Happens When the Internet Disconnects?
+
+Consider the following example.
+
+| Event | Sequence Number |
+|---|---|
+| Last received delivery | 50 |
+| Internet disconnects | 50 |
+| Server continues generating deliveries | 51–57 |
+| User reconnects | 57 |
+| Missed deliveries recovered | 51–57 |
+| Next live delivery | 58 |
+
+The frontend reconnects using the last received sequence number.
+
+```text
+/ws?matchId=demo&since=50
+```
+
+The backend retrieves the missing deliveries from SQLite and sends them in the correct order.
+
+### Live Reconnection Test
+
+A reconnection test was performed on the deployed application.
+
+| Metric | Observed Result |
+|---|---|
+| Last received delivery | 221 |
+| Disconnection duration | 6 seconds |
+| Recovered deliveries | 222, 223, 224 |
+| Missing deliveries | 0 |
+| Duplicate deliveries | 0 |
+| Test result | ✅ Passed |
+
+**Source Code**
+
+- [WebSocket Server](server/hub.ts)
+- [Frontend WebSocket Hook](src/hooks/useMatchSocket.ts)
+
+---
+
+## 8. 🔐 Authentication and User Roles
+
+The application supports two authenticated user roles.
+
+| Feature | Fan | Admin |
+|---|:---:|:---:|
+| View live match | ✅ | ✅ |
+| View scorecard | ✅ | ✅ |
+| Ask match questions | ✅ | ✅ |
+| Participate in predictions | ✅ | ✅ |
+| Send chat messages | ✅ | ✅ |
+| View leaderboard | ✅ | ✅ |
+| Control match simulator | ❌ | ✅ |
+| Generate custom deliveries | ❌ | ✅ |
+| Manage simulation speed | ❌ | ✅ |
+| View registered users | ❌ | ✅ |
+
+### Authentication Process
+
+1. The user registers with an email and password.
+2. The password is securely hashed using scrypt.
+3. User information is stored in SQLite.
+4. The user logs in with their credentials.
+5. The server generates a JWT authentication token.
+6. The token is verified before accessing protected features.
+7. The server checks the user's role before allowing administrative actions.
+
+Visitors can watch the public match without creating an account.
+
+**Source Code:** [Authentication Service](server/auth.ts)
+
+---
+
+## 9. 🔮 How Predictions Work
+
+Users predict the number of runs that will be scored in an upcoming over.
+
+### Prediction Options
+
+| Category | Runs |
+|---|---|
+| Low | 0–5 |
+| Medium | 6–10 |
+| High | 11+ |
+
+### Scoring System
+
+| Result | Points |
+|---|---:|
+| Exact prediction | +10 |
+| Adjacent prediction | +3 |
+| Incorrect distant prediction | 0 |
+
+### Example
+
+Assume the actual over produces 8 runs.
+
+| User | Prediction | Actual Runs | Points |
+|---|---|---:|---:|
+| User A | 6–10 | 8 | 10 |
+| User B | 0–5 | 8 | 3 |
+| User C | 11+ | 8 | 3 |
+
+### Prediction Rules
+
+- Each user can submit one prediction per over.
+- Predictions are accepted only for the open over.
+- Duplicate submissions are rejected.
+- Predictions are evaluated automatically after the over finishes.
+- Leaderboard rankings are updated through WebSockets.
+
+The database uses a composite primary key to prevent duplicate predictions.
+
+**Source Code:** [Prediction and Database Logic](server/db.ts)
+
+---
+
+## 10. 🤖 How Artificial Intelligence Works
+
+Krikbuzz integrates Google Gemini to support multiple cricket-related features.
+
+| AI Feature | Purpose |
+|---|---|
+| AI Commentary | Generate contextual cricket commentary |
+| Ask the Match | Understand match-related questions |
+| Chat Moderation | Detect inappropriate messages |
+| Innings Summary | Generate readable match highlights |
+| Match Recap | Summarize recent match events |
+| Prediction Coach | Provide prediction-related insights |
+
+### AI Commentary
+
+When a delivery occurs, the scoreboard updates immediately.
+
+An initial commentary line is generated using built-in templates. Important events such as fours, sixes and wickets can receive enhanced Gemini commentary.
+
+If the AI service is unavailable, the application continues operating using fallback commentary.
+
+### Ask the Match
+
+Users can ask natural-language questions about the current match.
+
+```mermaid
+flowchart TD
+
+    A[User Question] --> B[Identify Question Intent]
+    B --> C{Supported Question?}
+
+    C -->|Yes| D[Retrieve Match Statistics]
+    D --> E[Calculate Required Information]
+    E --> F[Display Answer]
+
+    C -->|No| G[Return Refusal]
+```
+
+### Example Questions
+
+| Question | Expected Behaviour |
+|---|---|
+| What is the current score? | Retrieve the latest score |
+| Who is the top scorer? | Identify the highest-scoring batter |
+| What is the current run rate? | Calculate the current scoring rate |
+| What is the required run rate? | Calculate the required rate during a chase |
+| Who will win the match? | Refuse to present a future outcome as a fact |
+
+### How the Application Reduces AI Hallucinations
+
+- Match statistics are retrieved from stored data.
+- Numerical calculations are performed by application code.
+- AI assists with identifying question intent.
+- Supported questions return relevant match information.
+- Unsupported questions can receive a refusal.
+- Commentary uses fallback templates when required.
+
+**Source Code:** [AI Integration](server/ai.ts)
+
+---
+
+## 11. 💬 How Fan Chat Works
+
+Authenticated users can communicate in real time while watching the match.
+
+### Chat Processing
+
+1. The user sends a message.
+2. The server verifies the authentication token.
+3. The rate limiter checks recent message activity.
+4. The message is validated.
+5. Local moderation and optional AI checks are performed.
+6. Approved messages are stored in SQLite.
+7. WebSockets broadcast the message to connected viewers.
+
+### Chat Restrictions
+
+| Rule | Limit |
+|---|---|
+| Maximum messages | 5 per 10 seconds |
+| Maximum message length | 280 characters |
+| Authentication | Required |
+| Blocked message response | HTTP 422 |
+| Rate limit response | HTTP 429 |
+
+**Source Code:** [Chat and API Routes](server.ts)
+
+---
+
+## 12. 🎮 Interactive 3D Cricket Stadium
+
+The application uses Three.js to create an interactive three-dimensional cricket experience.
+
+### Available Features
+
+- 3D cricket stadium.
+- Simulated ball movement.
+- Interactive camera controls.
+- Broadcast camera view.
+- Bowler-end camera view.
+- Stadium orbit.
+- Ball trajectory trails.
+- Previous delivery replay.
+- Boundary celebrations.
+
+### How It Works
+
+The frontend receives delivery information through WebSockets.
+
+Three.js uses the delivery outcome and sequence number to calculate a visual trajectory and display the corresponding animation.
+
+The trajectories represent simulated cricket events rather than measured real-world ball tracking.
+
+**Source Code:** [3D Stadium Component](src/components/Stadium3D.tsx)
+
+---
+
+## 13. 🗄️ How Data Is Stored
+
+The application uses SQLite as its database.
+
+| Table | Information Stored |
+|---|---|
+| `users` | User accounts and roles |
+| `matches` | Current match state |
+| `balls` | Individual deliveries and score history |
+| `predictions` | User predictions and awarded points |
+| `chat_messages` | Approved chat messages |
+| `innings_summaries` | Completed innings highlights |
+| `ai_cache` | Cached AI responses |
+| `admin_config` | Administrative configuration |
+
+### Why Database Transactions Are Used
+
+When an over finishes, the application must save the final delivery, update the match score and calculate prediction points.
+
+These operations are grouped into a database transaction.
+
+If an operation fails before completion, the transaction can roll back to prevent partially saved results.
+
+This helps maintain consistency between the scoreboard, delivery history and leaderboard.
+
+**Source Code:** [Database Service](server/db.ts)
+
+---
+
+## 14. 📱 Additional Features
+
+| Feature | Description |
+|---|---|
+| Dark and Light Mode | Personalized viewing experience |
+| Voice Questions | Ask questions using speech recognition |
+| Text-to-Speech | Listen to commentary and answers |
+| Offline Scorecard | View the latest saved match snapshot |
+| Multilingual Commentary | English, Hindi and Hinglish |
+| Low-Data Mode | Reduce WebSocket payload size |
+| Wicket Notifications | Receive browser alerts for wickets |
+| Match Highlights | Review important match events |
+| Win Probability | View a statistical match estimate |
+| Admin Dashboard | Monitor and control the simulation |
+
+Some features depend on browser compatibility, network availability and user permissions.
+
+---
+
+## 15. 🧪 Testing and Performance
+
+### Scoring Unit Tests
 
 ```bash
-# 1. Install dependencies (Node.js v20+ / v22 LTS recommended)
-npm install
-
-# 2. Optional: create .env from .env.example to enable live Gemini AI & seeded admin
-#    (App runs fully with built-in templates & one-time admin claim even without .env)
-
-# 3. Start full-stack dev server (Express API + WS Hub + Simulator + Vite UI)
-npm run dev
-#    Windows PowerShell if port 3000 is busy:
-#    $env:PORT=3001; npm run dev
-
-# 4. Run verification suites
-npm run test:unit                                # Scoring & prediction unit tests
-npm run lint                                     # TypeScript check
-npm run build                                    # Production + PWA build
-node load/fanout.js ws://localhost:3000 10000    # 50-client realtime load test
+npm run test:unit
 ```
+
+The unit tests cover:
+
+- Run rate calculations.
+- Legal ball counting.
+- Wides and no-balls.
+- Free-hit restrictions.
+- Strike rotation.
+- Prediction scoring.
+- Over completion.
+- Win probability boundaries.
+
+### Production Build
+
+```bash
+npm run build
+```
+
+### WebSocket Load Testing
+
+```bash
+node load/fanout.js ws://localhost:3000 30000
+```
+
+This script creates 50 simultaneous WebSocket connections and measures delivery delays, missing messages and duplicate messages.
+
+### Observed Test Results
+
+| Test | Result |
+|---|---|
+| Production build | ✅ Passed |
+| Scoring unit tests | ✅ Passed |
+| Live server health | ✅ Passed |
+| Match simulator | ✅ Working |
+| Live scoreboard updates | ✅ Working |
+| WebSocket reconnection | ✅ Passed |
+| Historical scorecard API | ✅ Working |
+| Leaderboard API | ✅ Working |
+| Match questions | 🟡 Partial coverage |
+| Hosted 50-user performance | 🔵 Requires verification |
+
+### Performance Improvements
+
+- Asynchronous AI processing.
+- Database transactions.
+- WebSocket-based communication.
+- Sequence-based delivery recovery.
+- SQLite Write-Ahead Logging.
+- Lazy loading of 3D components.
+- AI response caching.
+- Reduced payloads through low-data mode.
 
 ---
 
-## 7. Project File Map
+## 16. 💡 Important Engineering Decisions
+
+### Why WebSockets instead of continuous API polling?
+
+WebSockets allow the server to send new deliveries immediately through an existing connection.
+
+This reduces repeated HTTP requests and supports live match updates.
+
+### Why SQLite?
+
+SQLite provides a lightweight database with transaction support and requires minimal infrastructure.
+
+It is suitable for the current single-server architecture.
+
+### Why generate commentary asynchronously?
+
+External AI services can introduce delays.
+
+The application updates the score first and processes enhanced commentary separately so that AI response time does not interrupt the match.
+
+### How are duplicate predictions prevented?
+
+The database uses a unique combination of user ID, match ID, match cycle, innings and over number.
+
+This prevents multiple predictions by the same user for the same over.
+
+### How are missed deliveries recovered?
+
+The browser stores the latest received sequence number.
+
+After reconnection, the server retrieves subsequent deliveries from the database and sends them in order.
+
+### How can the application support more users?
+
+Future improvements would include:
+
+- Redis Pub/Sub for communication between servers.
+- Multiple WebSocket server instances.
+- A dedicated match simulator.
+- PostgreSQL for shared data storage.
+- Load balancing.
+- Distributed rate limiting.
+
+---
+
+## 17. 💻 How to Run the Project Locally
+
+### Step 1 — Clone the Repository
+
+```bash
+git clone https://github.com/thanyaramesh09/Krikbuzz-Live-AI.git
+```
+
+### Step 2 — Open the Project Directory
+
+```bash
+cd Krikbuzz-Live-AI
+```
+
+### Step 3 — Install Dependencies
+
+```bash
+npm ci
+```
+
+### Step 4 — Configure Environment Variables
+
+Create a `.env` file and configure the required settings.
+
+Refer to the [README Configuration Guide](README.md) for detailed instructions.
+
+### Step 5 — Start the Application
+
+```bash
+npm run dev
+```
+
+### Step 6 — Open in Browser
 
 ```text
-server.ts                     Express REST API, auth/RBAC, metrics, WS & Vite boot
-server/
-  db.ts                       SQLite WAL schema, indexes, prepared queries, demo seeder
-  auth.ts                     Async scrypt hashing, HS256 JWT, RBAC, rate limiters
-  hub.ts                      WebSocket hub, gapless replay, heartbeat, reaction batching
-  sim.ts                      Self-correcting 2.5s T20 simulator & admin forced actions
-  ai.ts                       Gemini guardrails, hot cache, moderation, commentary, Ask, Coach
-src/
-  App.tsx                     6-tab shell, instant cached boot, lazy 3D, WS event router
-  shared/types.ts             Shared client/server contracts & cricket glossary
-  shared/scoring.ts           Pure deterministic T20 scoring & prediction point rules
-  hooks/useMatchSocket.ts     Gapless WS client with jittered exponential backoff
-  hooks/usePWAInstall.ts      Installable PWA prompt hook
-  components/
-    ScoreboardHero.tsx        3D-tilt scoreboard, spinning seam ball, glow & win prob
-    Stadium3D.tsx             Interactive Three.js PBR stadium, arcs, wagon wheel, stumps
-    BoundaryCracker.tsx       Corner radial spark celebration on 4s & 6s
-    BallFeedTab.tsx           Memoized live feed, EN/Hinglish/Hindi, recap, highlights
-    PredictTab.tsx            Over bucket predictions, streaks, badges, AI Pattern Coach
-    ChatTab.tsx               Realtime rate-limited moderated fan chat & digest
-    AskTab.tsx                Grounded "Ask the match" + voice input + proof drawer
-    ScorecardTab.tsx          Batting/bowling tables, time-travel slider, share PNG
-    MomentumPanel.tsx         Momentum SVG chart, projections, partnership & ball matrix
-    AuthModal.tsx             Effortless email/password signup, login, first-admin claim
-    AdminMetricsModal.tsx     Telemetry, forced sim actions, searchable users directory
-tests/scoring.test.ts         Unit tests for cricket scoring & prediction rules
-load/fanout.js                50-client WebSocket latency & gapless replay load test
+http://localhost:3000
 ```
+
+The frontend, backend, database and match simulator operate through the same application server.
 
 ---
 
-*Built with engineering discipline: every metric quoted above was measured directly against this codebase, every fallback is production-safe, and every security boundary is enforced on the server.*
+## 18. 📂 Important Source Files
+
+| File | Responsibility |
+|---|---|
+| [server.ts](server.ts) | Main server and REST APIs |
+| [server/sim.ts](server/sim.ts) | Match simulation |
+| [server/db.ts](server/db.ts) | Database operations |
+| [server/hub.ts](server/hub.ts) | Real-time WebSocket communication |
+| [server/auth.ts](server/auth.ts) | Authentication and authorization |
+| [server/ai.ts](server/ai.ts) | AI-powered features |
+| [src/shared/scoring.ts](src/shared/scoring.ts) | Cricket scoring rules |
+| [src/App.tsx](src/App.tsx) | Main frontend application |
+| [useMatchSocket.ts](src/hooks/useMatchSocket.ts) | WebSocket connection and recovery |
+| [Stadium3D.tsx](src/components/Stadium3D.tsx) | 3D cricket visualization |
+| [scoring.test.ts](tests/scoring.test.ts) | Scoring unit tests |
+| [fanout.js](load/fanout.js) | WebSocket load testing |
+
+---
+
+## 19. 🔮 Future Improvements
+
+- Multi-server synchronization using Redis.
+- Expanded AI question coverage.
+- Improved AI moderation.
+- Integration with authorized real-world cricket data providers.
+- Advanced cricket analytics.
+- Background push notifications.
+- Persistent cloud database infrastructure.
+- Automated integration testing.
+- Enhanced 3D player animations.
+
+---
+
+## 20. 📝 Conclusion
+
+Krikbuzz Live AI demonstrates the integration of real-time communication, full-stack development, database management, artificial intelligence and interactive 3D visualization within a single application.
+
+The project focuses on three primary engineering goals.
+
+- **Consistency** — Keeping connected viewers synchronized with the same match.
+- **Reliability** — Preserving match history and recovering missed deliveries.
+- **Engagement** — Providing predictions, fan chat, AI insights and interactive visualization.
+
+The application demonstrates how these technologies can work together to deliver an interactive digital cricket experience.
+
+---
+
+<div align="center">
+
+### 🏏 Krikbuzz Live AI
+
+**Every Ball. Every Moment. Every Fan.**
+
+Developed by **Thanya Ramesh**
+
+[Live Application](https://krikbuzz-live-ai-k3p4.onrender.com/) · [GitHub](https://github.com/thanyaramesh09) · [Documentation](README.md)
+
+</div>
